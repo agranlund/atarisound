@@ -66,7 +66,7 @@ mxp_asm_feed:
     jsr     _mx_feed
     bsr     plg_super_leave
     cmp.l   #1,d0
-    bne.s   1f
+    bne.b   1f
     jsr     _plg_work
     moveq.l #1,d0
 1:  rts

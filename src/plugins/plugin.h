@@ -108,9 +108,9 @@ extern void     hw_restoreTimerA(bool enable);
 // timerC
 // -----------------------------------------------------------------------
 extern volatile uint32_t hw_hz200;
-extern volatile uint16_t hw_timerCSR;       // interrupted SR, valid inside func
 
-// func runs after the original timerC handler, with SR from before interrupt
+// func runs after the original timerC handler
+// with SR as it was before interrupt
 extern void     hw_hookTimerC(void(*func)(void));
 extern void     hw_unhookTimerC();
 

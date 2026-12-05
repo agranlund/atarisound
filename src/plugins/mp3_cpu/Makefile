@@ -1,5 +1,5 @@
 ROOTDIR 	= ../../
-OBJS 		= main.o minimp3.o mp3A.o
+OBJS 		= main.o minimp3.o mainA.o
 CPUFLAGS	= -m68060
 
 # 22khz, stereo

@@ -19,22 +19,22 @@ jam_entry:
     // flush cache because Jam does not after relocating
     moveq.l #0,d2
     move.l  0x5a0.w,d3
-    beq.s   2f
+    beq.b   2f
     move.l  d3,a2
 1:  move.l  (a2),d3
-    beq.s   2f
+    beq.b   2f
     addq.l  #8,a2
     cmp.l   #0x5f435055,d3              // '_CPU'
-    bne.s   1b
+    bne.b   1b
     move.l  -4(a2),d2
 2:  cmp.l   #40,d2
-    bcs.s   3f
+    bcs.b   3f
     nop                                 // 68040-60
     dc.w    0xf4f8                      // cpusha bc
     nop
-    bra.s   5f
+    bra.b   5f
 3:  cmp.l   #20,d2
-    bcs.s   5f
+    bcs.b   5f
     nop                                 // 68020-30
     dc.w    0x4e7a,0x3002               // movec cacr,d3: 020/030 data cache is write-through
     or.w    #0x0808,d3                  // clear data and instruction caches
@@ -46,9 +46,9 @@ jam_entry:
 5:  lea.l   __bss_start,a2
     lea.l   _end,a3
 6:  cmp.l   a3,a2
-    bcc.s   jam_handler
+    bcc.b   jam_handler
     clr.b   (a2)+
-    bra.s   6b
+    bra.b   6b
 
 jam_handler:
     move.l  a1,-(sp)                    // data2

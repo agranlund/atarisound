@@ -160,7 +160,7 @@ fmp_asm_position:
 fmp_asm_setup:
     lea.l   fmp_started(pc),a0          // flush cache on first call
     tst.w   (a0)                        // because FalcAMP does not flush after relocating
-    bne.s   2f
+    bne.b   2f
     move.w  #1,(a0)
     movem.l d2/a2,-(sp)
     pea     fmp_flush_cache(pc)
@@ -169,7 +169,7 @@ fmp_asm_setup:
     addq.l  #6,sp
     movem.l (sp)+,d2/a2
 2:  cmp.w   #0x5049,4(sp)               // 'PI': FalcAMP service functions, unused
-    bne.s   1f
+    bne.b   1f
     moveq.l #0,d0
     rts
 1:  bsr     plg_super_enter
@@ -189,22 +189,22 @@ fmp_started:
 fmp_flush_cache:
     moveq.l #0,d0
     move.l  0x5a0.w,d1
-    beq.s   2f
+    beq.b   2f
     move.l  d1,a0
 1:  move.l  (a0),d1
-    beq.s   2f
+    beq.b   2f
     addq.l  #8,a0
     cmp.l   #0x5f435055,d1              // '_CPU'
-    bne.s   1b
+    bne.b   1b
     move.l  -4(a0),d0
 2:  cmp.l   #40,d0
-    bcs.s   3f
+    bcs.b   3f
     nop                                 // 68040-60
     dc.w    0xf4f8                      // cpusha bc
     nop
     rts
 3:  cmp.l   #20,d0
-    bcs.s   4f
+    bcs.b   4f
     nop                                 // 68020-30
     dc.w    0x4e7a,0x1002               // movec cacr,d1: 020/030 data cache is write-through
     or.w    #0x0808,d1                  // clear data and instruction caches

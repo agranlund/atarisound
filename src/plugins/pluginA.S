@@ -18,12 +18,9 @@
 
     .global plg_super_enter
     .global plg_super_leave
-    .global plg_ssp
-
-plg_ssp:    dc.l 0
 
 plg_super_enter:
-    move.l  (sp),-(sp)                  // return address, old slot keeps d2
+    move.l  (sp),-(sp)                  // return address
     move.l  d2,4(sp)
     move.l  a2,-(sp)
     pea     1.w
@@ -31,24 +28,21 @@ plg_super_enter:
     trap    #1
     addq.l  #6,sp
     moveq.l #0,d2
-    tst.l   d0
-    bne.s   1f
-    clr.l   -(sp)
+    tst.l   d0                          // was already super?
+    bne.b   1f
+    clr.l   -(sp)                       // no, switch
     move.w  #0x20,-(sp)                 // Super(0)
     trap    #1
     addq.l  #6,sp
-    move.l  d0,d2
-1:  move.l  d2,plg_ssp
-    move.l  (sp)+,a2
+    move.l  d0,d2                       // d2 = ssp
+1:  move.l  (sp)+,a2
     rts
 
-// leave switches directly, Super(ssp) from supervisor resets sp to the old usp
 plg_super_leave:
-    clr.l   plg_ssp
     move.l  (sp)+,a0                    // return address
-    tst.l   d2
-    beq.s   1f
-    move.l  sp,a1
+    tst.l   d2                          // was super?
+    beq.b   1f
+    move.l  sp,a1                       // switch to user
     move.l  a1,usp
     move.l  d2,sp
     andi.w  #0xdfff,sr
@@ -57,9 +51,11 @@ plg_super_leave:
 
 
 //-------------------------------------------------------------------------
-//
 // TimerA
 //
+// in-service bit is cleared and IPL set to as it was before interrupt
+// - hw_TimerATicks keeps counting
+// - hooked function runs with interrupts enabled
 //-------------------------------------------------------------------------
     .global _hw_timerATicks
     .global _hw_timerALock
@@ -76,16 +72,16 @@ _hw_timerAXbra:      dc.l 0x58425241              // XBRA
 _hw_timerAOld:       dc.l 0
 _hw_timerAVec:
     addq.l  #1,_hw_timerATicks       // increase tick counter
-    bset    #0,_hw_timerALock        // lock interrupt
-    bne.s   .skipTimerA              // skip interrupt if already locked
-    movem.l d0-d1/a0-a1,-(sp)        // save gcc regs
+    bset    #0,_hw_timerALock        // lock
+    bne.b   .skipTimerA              // skip if already locked
+    movem.l d0-d1/a0-a1,-(sp)
     move.w  16(sp),d0                // get old sr
-    or.w    #0x2000,d0               // keep supervisor status
-    move.l  _hw_timerAFunc,a0        // get timer functions
+    or.w    #0x2000,d0               // keep in supervisor
+    move.l  _hw_timerAFunc,a0
     move.b  #0xdf,0xfffffa0f.w       // clear in-service
     move.w  d0,sr                    // enable interrupts as they where
     jsr     (a0)                     // call timer function
-    movem.l (sp)+,d0-d1/a0-a1        // restore gcc regs
+    movem.l (sp)+,d0-d1/a0-a1
     bclr    #0,_hw_timerALock        // unlock
     rte
 .skipTimerA:
@@ -102,22 +98,18 @@ _hw_timerAVecLock:
 
 
 //-------------------------------------------------------------------------
-//
 // TimerC
 //
 // The original handler is called first through a fake exception frame.
-// It clears in-service and returns here with the interrupted SR, so
-// timerC keeps running even if func is slow. func is never reentered.
-//
+// It clears in-service and returns here with the interrupted SR.
+// Meaning the hooked function runs with interrupts enabled.
 //-------------------------------------------------------------------------
     .global _hw_timerCFunc
     .global _hw_timerCOld
     .global _hw_timerCVec
     .global _hw_hz200
-    .global _hw_timerCSR
 
 _hw_hz200:           dc.l 0
-_hw_timerCSR:        dc.w 0
 _hw_timerCLock:      dc.w 0
 _hw_timerCFunc:      dc.l 0
 _hw_timerCXbra:      dc.l 0x58425241              // XBRA
@@ -129,22 +121,20 @@ _hw_timerCVec:
     and.w   #0x0700,d0
     or.w    #0x2000,d0
     tst.w   0x59e.w                 // _longframe
-    beq.s   1f
+    beq.b   1f
     move.w  #0x0114,-(sp)           // format 0, vector offset
 1:  pea     2f(pc)
     move.w  d0,-(sp)
     move.l  _hw_timerCOld,a0
     jmp     (a0)
-2:  move.l  0x4ba.w,_hw_hz200         // _hz_200, readable from user mode
-    bset    #0,_hw_timerCLock
-    bne.s   3f
-    move.w  16(sp),_hw_timerCSR
+2:  move.l  0x4ba.w,_hw_hz200       // _hz_200, readable from user mode
+    bset    #0,_hw_timerCLock       // already running?
+    bne.b   3f
     move.l  _hw_timerCFunc,d0
-    beq.s   4f
+    beq.b   4f
     move.l  d0,a0
-    jsr     (a0)
-4:
-    bclr    #0,_hw_timerCLock
+    jsr     (a0)                    // call timer func
+4:  bclr    #0,_hw_timerCLock       // clear lock
 3:  movem.l (sp)+,d0-d1/a0-a1
     rte
 
