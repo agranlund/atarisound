@@ -279,8 +279,16 @@ int32_t fmp_Setup(int32_t code, int32_t a, int32_t b) {
     switch (code) {
         case FMP_SETUP_LOOP:
             return (inited && plg_loop(a ? true : false)) ? FMP_OK : FMP_ERR;
-        case FMP_SETUP_VOLUME:
-            return (inited && (b > 0) && plg_volume((a * 255) / b)) ? FMP_OK : FMP_ERR;
+        case FMP_SETUP_VOLUME: {
+            if (!inited || (b <= 0)) {
+                return FMP_ERR;
+            }
+            // a = b * sqrt(log256(slider))
+            uint32_t v = (a <= 0) ? 0 : (a >= b) ? 256 : (a << 8) / b;
+            uint32_t e = (v * v) >> 5;
+            uint32_t slider = ((256 + (e & 255)) << (e >> 8)) >> 8;
+            return plg_volume((slider * 255) >> 8) ? FMP_OK : FMP_ERR;
+        }
         case FMP_SETUP_INFO:
             if (!songBuf) {
                 return FMP_ERR;
