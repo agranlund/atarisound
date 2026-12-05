@@ -49,8 +49,9 @@ static bool     inited;
 static bool     installed;
 static bool     playing;
 static bool     paused;
+static bool     looping;
 static uint8_t* songBuf;
-static uint32_t songLength;         // seconds, 0 = unknown
+static uint32_t songLengthMs;       // 0 = unknown
 
 
 //-------------------------------------------------------------------------------------
@@ -78,7 +79,7 @@ static void fmpUnload(void) {
         free(songBuf);
         songBuf = NULL;
     }
-    songLength = 0;
+    songLengthMs = 0;
 }
 
 static bool fmpCheckExtension(const char* filename) {
@@ -141,7 +142,7 @@ static void fmpFillInfo(fmp_fileinfo_t* dst) {
     memcpy(dst->comment, info.comment, sizeof(dst->comment));
     dst->tagmajor = (info.title[0] || info.artist[0] || info.comment[0]) ? 1 : 0;
     dst->subsongs = info.songs;
-    songLength = info.length / 1000;
+    songLengthMs = info.length;
 }
 
 //-------------------------------------------------------------------------------------
@@ -233,10 +234,11 @@ int32_t fmp_FastFwd(void) {
 }
 
 int32_t fmp_Seek(int32_t pos, int32_t range) {
-    if (!playing || !songLength || (range <= 0)) {
+    uint32_t len = songLengthMs / 1000;
+    if (!playing || !len || (range <= 0)) {
         return FMP_ERR;
     }
-    return plg_seek(((pos * songLength) / range) * 1000) ? FMP_OK : FMP_ERR;
+    return plg_seek(((pos * len) / range) * 1000) ? FMP_OK : FMP_ERR;
 }
 
 int32_t fmp_Status(void) {
@@ -264,21 +266,30 @@ void fmp_Work(int32_t status) {
 }
 
 int32_t fmp_Time(void) {
-    return playing ? (plg_time() / 1000) : 0;
+    if (!playing) {
+        return 0;
+    }
+    uint32_t ms = plg_time();
+    return ((looping && songLengthMs) ? (ms % songLengthMs) : ms) / 1000;
 }
 
 int32_t fmp_Pos(int32_t range) {
-    if (!playing || !songLength) {
+    uint32_t len = songLengthMs / 1000;
+    if (!playing || !len) {
         return 0;
     }
-    int32_t pos = (fmp_Time() * range) / songLength;
+    int32_t pos = (fmp_Time() * range) / len;
     return (pos < range) ? pos : range;
 }
 
 int32_t fmp_Setup(int32_t code, int32_t a, int32_t b) {
     switch (code) {
         case FMP_SETUP_LOOP:
-            return (inited && plg_loop(a ? true : false)) ? FMP_OK : FMP_ERR;
+            if (!inited || !plg_loop(a ? true : false)) {
+                return FMP_ERR;
+            }
+            looping = a ? true : false;
+            return FMP_OK;
         case FMP_SETUP_VOLUME: {
             if (!inited || (b <= 0)) {
                 return FMP_ERR;
