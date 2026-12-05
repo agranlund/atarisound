@@ -1,15 +1,17 @@
 CLEAN_FILES =	ext/stripx/stripx \
-				ext/lgcc.o
-
+				ext/lgcc.o \
+				#
 
 CLEAN_ODIRS = 	ext \
-				ext/jam \
-				ext/stripx
+				ext/stripx \
+				#
 
-BUILD_MDIRS = ext/libcmini \
-              plugins/midi \
-              plugins/mod \
-              plugins/opl
+BUILD_MDIRS	=	ext/libcmini \
+				plugins/midi \
+				plugins/mod_isa \
+				plugins/mp3_cpu \
+				plugins/opl_isa \
+				#
 
 .PHONY: all clean
 

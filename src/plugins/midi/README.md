@@ -1,25 +1,25 @@
-# midi / midi_isa : MIDI plugin for mxPlay and Jam
+# midi : MIDI plugin for mxPlay, FalcAMP and Jam
+
+2024, Anders Granlund, https://github.com/agranlund/atarisound
 
 For any MIDI enabled Atari or clone.
+Plays through the Atari Bios midi output vector.
 
-midi.mxp / midi.jam plays through Atari Bios routines and should
-work on any Atari as long as it implements midi bios.
+---
 
-midi_isa.mxp / midi_isa.jam plays through an MPU401 compatible ISA device assumed to be located on 0x330 unless otherwise detected in ISA_BIOS
-
-ISA_BIOS is recommended but it can work without on some recognised computer types
-https://github.com/agranlund/raven/tree/main/sw/isa/isa_bios
+This plugin is based on MD_MIDIFile (c) Marco Colli.
+ https://github.com/MajicDesigns/MD_MIDIFile
 
 ---
 
 MXP plugin is for use with mxPlay (c) Miro Kropacek.
- https://mxplay.sourceforge.net
+ https://github.com/mikrosk/mxplay
+
+PLG plugin is for use with FalcAMP (c) Sector One.
+ http://deunstg.free.fr/sct1/falcamp/
 
 JAM plugin is for use with Jam (c) Cream.
  https://www.creamhq.de/jam
-
-Plugin is based on MD_MIDIFile (c) Marco Colli.
- https://github.com/MajicDesigns/MD_MIDIFile
 
 ---
 

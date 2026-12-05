@@ -1,20 +1,79 @@
+//-------------------------------------------------------------------------------------
+// common api and utils for plugins
+//-------------------------------------------------------------------------------------
+//  This library is free software; you can redistribute it and/or
+//  modify it under the terms of the GNU Lesser General Public
+//  License as published by the Free Software Foundation; either
+//  version 2.1 of the License, or (at your option) any later version.
+//
+//  This library is distributed in the hope that it will be useful,
+//  but WITHOUT ANY WARRANTY; without even the implied warranty of
+//  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+//  Lesser General Public License for more details.
+//
+//  You should have received a copy of the GNU Lesser General Public
+//  License along with this library; if not, write to the Free Software
+//  Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+//-------------------------------------------------------------------------------------
+
 #include <mint/osbind.h>
 #include <mint/cookie.h>
+#include <mint/falcon.h>
+#define ISA_EXCLUDE_LIB_MSDOS
+#include "isa.h"
 #include "plugin.h"
-extern int mxTimerAVecLock();
+#include "conf.h"
+
+#define VEC_TIMERC  ((volatile uint32_t*)0x114)
+
+#define MFP_BASE    ((volatile uint8_t*)0xfffffa00)
+#define MFP_CLOCK   2457600
+#define MFP_IERA    0x07
+#define MFP_IPRA    0x0b
+#define MFP_ISRA    0x0f
+#define MFP_IMRA    0x13
+#define MFP_VR      0x17
+#define MFP_TACR    0x19
+#define MFP_TADR    0x1f
+#define MFP_BIT_TA  0x20
+
+extern volatile uint32_t hw_timerALock;
+extern volatile uint32_t hw_timerAOld;
+extern int32_t hw_timerAVecLock();
+extern void hw_timerAVec();
+extern void(*hw_timerCFunc)(void);
+
+extern volatile uint32_t hw_timerCOld;
+extern void hw_timerCVec();
+
+#define WEAK __attribute__((weak))
 
 // ------------------------------------------------------------------------------------------
-static int mfpParamsFromHz(int32 hz, uint16* ctrl, uint16* data) {
-    const uint32 dividers[8] = {1, 4, 10, 16, 50, 64, 100, 200};
-    const uint32 baseclk = 2457600;
-    int mindiff = 0xFFFFFF;
-    int result = hz;
+WEAK bool     plg_probe(const uint8_t* head, uint32_t size) { return true; }
+WEAK void     plg_work(void)            { }
+WEAK uint32_t plg_time(void)            { return 0; }
+WEAK bool     plg_seek(uint32_t ms)     { return false; }
+WEAK bool     plg_loop(bool loop)       { return false; }
+
+// same as mxPlay internal volume control
+WEAK bool plg_volume(uint8_t vol) {
+    int16_t atten = (255 - vol) & 0xF0;
+    Soundcmd(0, atten);
+    Soundcmd(1, atten);
+    return true;
+}
+
+// ------------------------------------------------------------------------------------------
+static int32_t mfpParamsFromHz(int32_t hz, uint16_t* ctrl, uint16_t* data) {
+    const uint32_t dividers[8] = {1, 4, 10, 16, 50, 64, 100, 200};
+    int32_t mindiff = 0xFFFFFF;
+    int32_t result = hz;
     *ctrl = 1; *data = 1;
-    for (int i=7; i!=0; i--) {
-        uint32 val0 = baseclk / dividers[i];
-        for (int j=1; j<256; j++) {
-            int val = val0 / j;
-            int diff = (hz > val) ? (hz - val) : (val - hz);
+    for (int32_t i=7; i!=0; i--) {
+        uint32_t val0 = MFP_CLOCK / dividers[i];
+        for (int32_t j=1; j<256; j++) {
+            int32_t val = val0 / j;
+            int32_t diff = (hz > val) ? (hz - val) : (val - hz);
             if (diff < mindiff) {
                 result = val;
                 mindiff = diff;
@@ -29,250 +88,281 @@ static int mfpParamsFromHz(int32 hz, uint16* ctrl, uint16* data) {
     return result;
 }
 
-uint32 mxHookTimerA(void(*func)(void), uint32 hz)
+static struct {
+    volatile uint32_t* vec;
+    uint8_t iera, imra, tacr, tadr;
+} timerA;
+
+uint32_t hw_hookTimerA(void(*func)(void), uint32_t hz)
 {
-    mxUnhookTimerA();
-    bool ie = mxDisableTimerA();
-    Jdisint(MFP_TIMERA);
-    // todo: save all relevant mfp regs?
-    mxTimerAOld = (uint32)Setexc(0x134>>2, -1);
-    mxTimerAFunc = func;
-    uint16 ctrl, data;
-    uint32 real_hz = mfpParamsFromHz(hz, &ctrl, &data);
-    Xbtimer(XB_TIMERA, ctrl, data, mxTimerAVec);
-    Jenabint(MFP_TIMERA);
-    mxRestoreTimerA(ie);
+    hw_unhookTimerA();
+    uint16_t ctrl, data;
+    uint32_t real_hz = mfpParamsFromHz(hz, &ctrl, &data);
+    volatile uint8_t* mfp = MFP_BASE;
+    uint16_t sr = hw_disableInterrupts();
+    timerA.vec  = (volatile uint32_t*)(((mfp[MFP_VR] & 0xf0) + 13) * 4);
+    timerA.iera = mfp[MFP_IERA];
+    timerA.imra = mfp[MFP_IMRA];
+    timerA.tacr = mfp[MFP_TACR];
+    timerA.tadr = mfp[MFP_TADR];
+    mfp[MFP_TACR] = 0;
+    mfp[MFP_IERA] &= ~MFP_BIT_TA;
+    hw_timerAOld = *timerA.vec;
+    hw_timerAFunc = func;
+    *timerA.vec = (uint32_t)hw_timerAVec;
+    mfp[MFP_IPRA] = ~MFP_BIT_TA;
+    mfp[MFP_ISRA] = ~MFP_BIT_TA;
+    mfp[MFP_IERA] |= MFP_BIT_TA;
+    mfp[MFP_IMRA] |= MFP_BIT_TA;
+    mfp[MFP_TADR] = data;
+    mfp[MFP_TACR] = ctrl;
+    hw_restoreInterrupts(sr);
     return real_hz;
 }
 
-void mxUnhookTimerA()
+void hw_unhookTimerA()
 {
-    if (mxTimerAFunc != null) {
-        bool ie = mxDisableTimerA();
-        Jdisint(MFP_TIMERA);
-        (void)Setexc(0x134>>2, mxTimerAOld);
-        mxTimerAFunc = 0;
-        mxTimerAOld = 0;
-        mxRestoreTimerA(ie);
+    if (hw_timerAFunc == NULL) {
+        return;
+    }
+    volatile uint8_t* mfp = MFP_BASE;
+    uint16_t sr = hw_disableInterrupts();
+    mfp[MFP_TACR] = 0;
+    mfp[MFP_IERA] &= ~MFP_BIT_TA;
+    *timerA.vec = hw_timerAOld;
+    mfp[MFP_IPRA] = ~MFP_BIT_TA;
+    mfp[MFP_ISRA] = ~MFP_BIT_TA;
+    mfp[MFP_IMRA] = (mfp[MFP_IMRA] & ~MFP_BIT_TA) | (timerA.imra & MFP_BIT_TA);
+    mfp[MFP_TADR] = timerA.tadr;
+    mfp[MFP_TACR] = timerA.tacr;
+    mfp[MFP_IERA] = (mfp[MFP_IERA] & ~MFP_BIT_TA) | (timerA.iera & MFP_BIT_TA);
+    hw_timerAFunc = 0;
+    hw_timerAOld = 0;
+    hw_restoreInterrupts(sr);
+}
+
+bool hw_disableTimerA()
+{
+    return (hw_timerAVecLock() == 0) ? true : false;
+}
+
+void hw_restoreTimerA(bool enable)
+{
+    if (enable) {
+        hw_timerALock = 0;
     }
 }
 
-bool mxDisableTimerA()
+// safe to call from inside the timer function itself
+uint32_t hw_changeTimerA(uint32_t hz)
 {
-    return (mxTimerAVecLock() == 0) ? true : false;
-}
-
-void mxRestoreTimerA(bool enable)
-{
-    mxTimerALock = enable ? 0 : 1;
-}
-
-uint32 mxChangeTimerA(uint32 hz)
-{
-    // todo: can this be made platform independent and in a safe way?
-    // this function can and will be called from inside a triggered
-    // timer interrupt so special care would have to be taken.
-    // Hades and Raven has MFP in the usual location but I am unsure about Milan
-    // so we may need a special case for that machine here.
-    bool ie = mxDisableTimerA();
-    uint16 ctrl, data;
-    uint32 real_hz = mfpParamsFromHz(hz, &ctrl, &data);
-    *((volatile unsigned char*)0xfffa19) = ctrl;
-    *((volatile unsigned char*)0xfffa1f) = data;
-    mxRestoreTimerA(ie);
+    volatile uint8_t* mfp = MFP_BASE;
+    uint16_t ctrl, data;
+    uint32_t real_hz = mfpParamsFromHz(hz, &ctrl, &data);
+    bool ie = hw_disableTimerA();
+    uint16_t sr = hw_disableInterrupts();
+    mfp[MFP_TACR] = 0;
+    mfp[MFP_TADR] = data;
+    mfp[MFP_TACR] = ctrl;
+    hw_restoreInterrupts(sr);
+    hw_restoreTimerA(ie);
     return real_hz;
 }
 
 // ------------------------------------------------------------------------------------------
-static uint32 delayus_count = 0;
-void mxCalibrateDelay() {
-    uint32 tick_start = *((volatile uint32*)0x4ba);
-    uint32 tick_end = tick_start;
-    uint32 counter = 0;
+static bool timerCHooked = false;
+
+void hw_hookTimerC(void(*func)(void))
+{
+    uint16_t sr = hw_disableInterrupts();
+    if (!timerCHooked) {
+        hw_hz200 = *(volatile uint32_t*)0x4ba;
+        hw_timerCOld = *VEC_TIMERC;
+        *VEC_TIMERC = (uint32_t)hw_timerCVec;
+        timerCHooked = true;
+    }
+    hw_timerCFunc = func;
+    hw_restoreInterrupts(sr);
+}
+
+void hw_unhookTimerC()
+{
+    if (!timerCHooked) {
+        return;
+    }
+    uint16_t sr = hw_disableInterrupts();
+    hw_timerCFunc = 0;
+
+    volatile uint32_t* link = VEC_TIMERC;
+    while (*link != (uint32_t)hw_timerCVec) {
+        volatile uint32_t* xbra = (volatile uint32_t*)(*link - 12);
+        if (xbra[0] != 0x58425241) {    // 'XBRA'
+            link = 0;
+            break;
+        }
+        link = &xbra[2];
+    }
+    if (link) {
+        *link = hw_timerCOld;
+        timerCHooked = false;
+    }
+    hw_restoreInterrupts(sr);
+}
+
+// ------------------------------------------------------------------------------------------
+static volatile uint32_t* vblSlot = NULL;
+
+bool hw_hookVbl(void(*func)(void))
+{
+    hw_unhookVbl();
+    uint16_t sr = hw_disableInterrupts();
+    volatile uint32_t* queue = *(volatile uint32_t**)0x456;
+    uint16_t count = *(volatile uint16_t*)0x454;
+    for (uint16_t i = 0; i < count; i++) {
+        if (queue[i] == 0) {
+            queue[i] = (uint32_t)func;
+            vblSlot = &queue[i];
+            break;
+        }
+    }
+    hw_restoreInterrupts(sr);
+    return (vblSlot != NULL);
+}
+
+void hw_unhookVbl()
+{
+    if (vblSlot) {
+        uint16_t sr = hw_disableInterrupts();
+        *vblSlot = 0;
+        vblSlot = NULL;
+        hw_restoreInterrupts(sr);
+    }
+}
+
+// ------------------------------------------------------------------------------------------
+#define DLY_TICKS       20          // 100ms
+#define DLY_MAXCOUNT    1000000
+
+static uint32_t dlyCount = DLY_MAXCOUNT;
+
+static void dlyCalibrate(void)
+{
+    volatile uint32_t* hz200 = (volatile uint32_t*)0x4ba;
+    uint32_t count = 0;
+    uint32_t start = *hz200;
+    while ((*hz200 == start) && (count < DLY_MAXCOUNT)) {
+        count++;
+    }
+    count = 0;
+    start = *hz200;
     do {
         __asm__ volatile ( "nop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\t" : : : );
         __asm__ volatile ( "nop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\t" : : : );
-        tick_end = *((volatile uint32*)0x4ba);
-        counter++;
-        if (counter > 1000000) {
-            delayus_count = 0xffffffff;
-            return;
-        }
-    } while ((tick_end - tick_start) <= 50);
-    delayus_count = counter;
+        count++;
+    } while (((*hz200 - start) < DLY_TICKS) && (count < DLY_MAXCOUNT));
+    dlyCount = count;
 }
 
-void mxDelay(uint32 us)
+// busy loop, safe from interrupts
+void hw_delay(uint32_t us)
 {
-    if (delayus_count == 0) {
-        mxCalibrateDelay();
-        return;
-    }
-    if ((us < 1000) && (delayus_count != 0xffffffff)) {
-        uint32 loops = 1 + ((4 * delayus_count * us) / (1000 * 1000));
-        for (uint32 i=0; i<=loops; i++) {
+    while (us) {
+        uint32_t part = (us > 1000) ? 1000 : us;
+        us -= part;
+        for (uint32_t loops = 1 + ((dlyCount * part) / (DLY_TICKS * 5000)); loops; loops--) {
             __asm__ volatile ( "nop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\t" : : : );
             __asm__ volatile ( "nop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\t" : : : );
         }
-        return;
     }
-
-    // libcmini sleep resolution if 5ms
-    unsigned int msec = us / 1000;
-    msec = (msec > 5) ? msec : 5;
-    extern void delay(unsigned long milliseconds);
-    delay(msec);
 }
 
 
 // ------------------------------------------------------------------------------------------
-#ifndef C__ISA
-#define C__ISA  0x5F495341      /* '_ISA' */
-#endif
-#ifndef C_hade
-#define C_hade  0x68616465      /* 'hade' */
-#endif
-#ifndef C__MIL
-#define C__MIL  0x5F4D494C      /* '_MIL' */
-#endif
-#ifndef C__P2I
-#define C__P2I  0x502F3249      /* 'P/2I' */
-#endif
-#ifndef C_RAVN
-#define C_RAVN  0x5241564E      /* 'RAVN' */
-#endif
+#ifdef DEBUG
+#include <stdio.h>
+#include <stdarg.h>
+#define RV_PADDR_UART2  0x20000020UL
 
-#define ISA_MAX_DEV_IDS     5
-#define ISA_MAX_DEV_PORT    8
-#define ISA_MAX_DEV_MEM     4
-#define ISA_MAX_DEV_IRQ     2
-#define ISA_MAX_DEV_DMA     2
+static bool dbg_raven = false;
 
-typedef struct
-{
-    unsigned int    id[ISA_MAX_DEV_IDS];
-    unsigned int    mem[ISA_MAX_DEV_MEM];
-    unsigned short  port[ISA_MAX_DEV_PORT];
-    unsigned char   irq[ISA_MAX_DEV_IRQ];
-    unsigned char   dma[ISA_MAX_DEV_DMA];
-} isa_dev_t;
-
-typedef struct
-{
-    unsigned short  version;
-    unsigned int    iobase;
-    unsigned int    membase;
-    unsigned short  irqmask;
-    unsigned char   drqmask;
-    unsigned char   endian;
-    void            (*outp)(unsigned short port, unsigned char data);
-    void            (*outpw)(unsigned short port, unsigned short data);
-    unsigned char   (*inp)(unsigned short port);
-    unsigned short  (*inpw)(unsigned short addr);
-    void            (*outp_buf)(unsigned short port, unsigned char* buf, int count);
-    void            (*outpw_buf)(unsigned short port, unsigned short* buf, int count);
-    void            (*inp_buf)(unsigned short port, unsigned char* buf, int count);
-    void            (*inpw_buf)(unsigned short port, unsigned short* buf, int count);
-    unsigned int    (*irq_set)(unsigned char irq, unsigned int func);
-    unsigned int    (*irq_en)(unsigned char irq, unsigned char enabled);
-    isa_dev_t*      (*find_dev)(const char* id, unsigned short idx);
-} isa_t;
-
-static isa_t* isa = 0;
-static uint32 isabase = 0;
-void(*outp)(uint16 port, uint8 data);
-void(*outpw)(uint16 port, uint16 data); 
-uint8(*inp)(uint16 port);
-uint16(*inpw)(uint16 port);
-
-static void   outpb_null(uint16 port, uint8  data) {  }
-static void   outpw_null(uint16 port, uint16 data) {  }
-static uint8  inpb_null(uint16 port) { return 0xff;   }
-static uint16 inpw_null(uint16 port) { return 0xffff; }
-
-static void   outpb_isa(uint16 port, uint8  data)   { *((volatile uint8*)(isabase+port)) = data; }
-static void   outpw_isa(uint16 port, uint16 data)   { *((volatile uint16*)(isabase+port)) = swap16(data); }
-static uint8  inpb_isa(uint16 port)                 { return *((volatile uint8*)(isabase+port)); }
-static uint16 inpw_isa(uint16 port)                 { return swap16(*((volatile uint16*)(isabase+port))); }
-
-static void   outpb_isabios(uint16 port, uint8  data)   { isa->outp(isa->iobase + port, data);  }
-static void   outpw_isabios(uint16 port, uint16 data)   { isa->outpw(isa->iobase + port, data); }
-static uint8  inpb_isabios(uint16 port)                 { return isa->inp(isa->iobase + port);  }
-static uint16 inpw_isabios(uint16 port)                 { return isa->inpw(isa->iobase + port); }
-
-
-uint32 mxIsaInit() {
-    isa = null;
-    isabase = 0;
-
-    // isa_bios
-    if (Getcookie(C__ISA, (long*)&isa) == C_FOUND) {
-        isabase = isa->iobase;
-        outp = outpb_isabios;
-        outpw = outpw_isabios;
-        inp = inpb_isabios;
-        inpw = inpw_isabios;
+static void raven_puts(const char* s) {
+    while (*s) {
+        while ((*((volatile uint8_t*)(RV_PADDR_UART2 + 0x14)) & (1 << 5)) == 0);
+        *((volatile char*)(RV_PADDR_UART2 + 0x00)) = *s++;
     }
+}
 
-    // guess when isa_bios is not available
-    if (!isa || (isabase == 0)) {
-        isa = null; isabase = 0;
-
-        // todo: check environment variable
-
-        // best guess based on computer cookies
-        unsigned long cookie = 0;
-        if (Getcookie(C_hade, (long*)&cookie) == C_FOUND) {            // hades
-            isabase  = 0xFFF30000;
-        } else if (Getcookie(C__MIL, (long*)&cookie) == C_FOUND) {     // milan
-            isabase = 0xC0000000;
-        } else if (Getcookie(C__P2I, (long*)&cookie) == C_FOUND) {     // panther
-            uint32* cardpth2 = (uint32*) (cookie+6);
-            isabase  = *cardpth2;
-        } else if (Getcookie(C_RAVN, (long*)&cookie) == C_FOUND) {     // raven
-            isabase = 0x81000000;
-        }
-
-        if (isabase == 0) {
-            outp  = outpb_null;
-            outpw = outpw_null;
-            inp   = inpb_null;
-            inpw  = inpw_null;
-        } else {
-            outp  = isabase ? outpb_isa : outpb_null;
-            outpw = isabase ? outpw_isa : outpw_null;
-            inp   = isabase ? inpb_isa : inpb_null;
-            inpw  = isabase ? inpw_isa : inpw_null;
-        }
+void hw_dprint(const char* fmt, ...) {
+    static char buf[256];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, args);
+    va_end(args);
+    if (dbg_raven) {
+        raven_puts(buf);
+        raven_puts("\r\n");
+    } else {
+        printf("%s\r\n", buf);
     }
+}
+#endif
 
-    return isabase;
+// libcmini Malloc chunk size
+#ifndef PLG_HEAP_CHUNK
+#define PLG_HEAP_CHUNK  (64 * 1024UL)
+#endif
+extern void __mallocChunkSize(size_t siz);
+
+void hw_init() {
+    __mallocChunkSize(PLG_HEAP_CHUNK);
+    dlyCalibrate();
+#ifdef DEBUG
+    uint32_t cookie = 0;
+    dbg_raven = (Getcookie(0x5241564EL, (long*)&cookie) == C_FOUND);
+#endif
 }
 
-uint16 mxIsaPort(const char* dev_id, uint8 dev_idx, uint8 port_idx, uint16 fallback) {
-    if (isa) {
-        isa_dev_t* dev = isa->find_dev(dev_id, dev_idx);
-        if (dev) {
-            return dev->port[port_idx];
-        }
+// ------------------------------------------------------------------------------------------
+uint32_t hw_isaBase = 0;
+isa_t* hw_isabus = NULL;
+
+uint32_t hw_isaInit() {
+    hw_isabus = isa_init();
+    hw_isaBase = (hw_isabus && (hw_isabus->endian == ISA_ENDIAN_LELS)) ? hw_isabus->iobase : 0;
+    return hw_isaBase;
+}
+
+isa_dev_t* hw_isaFindDev(const char* id, uint16_t idx) {
+    return (id && hw_isabus) ? hw_isabus->find_dev(id, idx) : NULL;
+}
+
+uint16_t hw_isaPort(const char* dev_id, uint8_t dev_idx, uint8_t port_idx, uint16_t fallback) {
+    isa_dev_t* dev = hw_isaFindDev(dev_id, dev_idx);
+    return dev ? dev->port[port_idx] : fallback;
+}
+
+uint8_t hw_isaIrq(const char* dev_id, uint8_t dev_idx, uint8_t irq_idx, uint8_t fallback) {
+    isa_dev_t* dev = hw_isaFindDev(dev_id, dev_idx);
+    return dev ? dev->irq[irq_idx] : fallback;
+}
+
+static void (*isaIrqFunc)(void);
+static uint8_t isaIrqNum;
+
+bool hw_hookIsaInterrupt(void(*func)(void), uint16_t inum) {
+    hw_unhookIsaInterrupt();
+    isa_t* isa = isa_get();
+    if (!hw_isabus || !func || !hw_isabus->irq_attach(inum, func)) {
+        return false;
     }
-    return fallback;
+    isaIrqFunc = func;
+    isaIrqNum = inum;
+    return true;
 }
 
-uint8 mxIsaIrq(const char* dev_id, uint8 dev_idx, uint8 irq_idx, uint8 fallback) {
-    if (isa) {
-        isa_dev_t* dev = isa->find_dev(dev_id, dev_idx);
-        if (dev) {
-            return dev->irq[irq_idx];
-        }
+void hw_unhookIsaInterrupt() {
+    if (isaIrqFunc) {
+        hw_isabus->irq_remove(isaIrqNum, isaIrqFunc);
+        isaIrqFunc = NULL;
     }
-    return fallback;
 }
-
-bool mxHookIsaInterrupt(void(*func)(void), uint16 inum) {
-    return false;
-}
-
-void mxUnhookIsaInterrupt() {
-}
-

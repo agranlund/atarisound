@@ -63,10 +63,10 @@
 // ---------------------------------------------------------------------------------------------
 // helpers
 // ---------------------------------------------------------------------------------------------
-static uint32 currentMicros;
-static inline uint32 micros() {
+static uint32_t currentMicros;
+static inline uint32_t micros() {
     return currentMicros;
-//    uint32 hz200 = *((volatile uint32*)0x4ba);
+//    uint32_t hz200 = *((volatile uint32_t*)0x4ba);
 //    return hz200 * 5000UL;
 }
 
@@ -75,27 +75,27 @@ static inline uint32 micros() {
 // filebuffer
 // ---------------------------------------------------------------------------------------------
 
-static inline uint32 fd_seekSet(MD_MFBuf* fd, uint32 pos) {
+static inline uint32_t fd_seekSet(MD_MFBuf* fd, uint32_t pos) {
     fd->_pos = pos;
     return fd->_pos;
 }
 
-static inline uint32 fd_seekCur(MD_MFBuf* fd, int32 offs) {
+static inline uint32_t fd_seekCur(MD_MFBuf* fd, int32_t offs) {
     fd->_pos += offs;
     return fd->_pos;
 }
 
-static inline uint32 fd_pos(MD_MFBuf* fd) {
+static inline uint32_t fd_pos(MD_MFBuf* fd) {
     return fd->_pos;
 }
 
-static inline uint8 fd_readByte(MD_MFBuf* fd) {
+static inline uint8_t fd_readByte(MD_MFBuf* fd) {
     return fd->_data[fd->_pos++];
 }
 
-char* fd_fgets(MD_MFBuf* fd, char* buf, uint32 buflen) {
+char* fd_fgets(MD_MFBuf* fd, char* buf, uint32_t buflen) {
     char* dst = buf;
-    for (uint32 i=0; i < buflen-1; i++) {
+    for (uint32_t i=0; i < buflen-1; i++) {
         char c = fd_readByte(fd);
         *dst++ = c;
         if (c == '\n')
@@ -105,25 +105,25 @@ char* fd_fgets(MD_MFBuf* fd, char* buf, uint32 buflen) {
     return buf;
 }
 
-static inline uint32 fd_read(MD_MFBuf* fd, uint8* buf, uint32 len) {
+static inline uint32_t fd_read(MD_MFBuf* fd, uint8_t* buf, uint32_t len) {
     memcpy(buf, fd->_data, len);
     fd->_pos += len;
     return len;
 }
 
-static inline uint32 fd_readMultiByte(MD_MFBuf* fd, uint8 nLen)
+static inline uint32_t fd_readMultiByte(MD_MFBuf* fd, uint8_t nLen)
 {
-    uint32 value = 0;
-    for (uint8 i=0; i<nLen; i++) {
+    uint32_t value = 0;
+    for (uint8_t i=0; i<nLen; i++) {
         value = (value << 8) + fd_readByte(fd);
     }
     return(value);
 }
 
-static inline uint32 fd_readVarLen(MD_MFBuf* fd)
+static inline uint32_t fd_readVarLen(MD_MFBuf* fd)
 {
   char c;
-  uint32 value = 0;
+  uint32_t value = 0;
   do {
     c = fd_readByte(fd);
     value = (value << 7) + (c & 0x7f);
@@ -137,16 +137,16 @@ static inline uint32 fd_readVarLen(MD_MFBuf* fd)
 // midi file helpers
 // ---------------------------------------------------------------------------------------------
 
-static inline uint32 mf_getTickTime(MD_MIDIFile* mf) { return (mf->_tickTime); }
-static inline uint16 mf_getTempo(MD_MIDIFile* mf) { return(mf->_tempo); }
-static inline int16  mf_getTempoAdjust(MD_MIDIFile* mf) { return(mf->_tempoDelta); }
-static inline uint16 mf_getTicksPerQuarterNote(MD_MIDIFile* mf) { return(mf->_ticksPerQuarterNote); }
-static inline uint16 mf_getTimeSignature(MD_MIDIFile* mf) { return((mf->_timeSignature[0]<<8) + mf->_timeSignature[1]); }
+static inline uint32_t mf_getTickTime(MD_MIDIFile* mf) { return (mf->_tickTime); }
+static inline uint16_t mf_getTempo(MD_MIDIFile* mf) { return(mf->_tempo); }
+static inline int16_t  mf_getTempoAdjust(MD_MIDIFile* mf) { return(mf->_tempoDelta); }
+static inline uint16_t mf_getTicksPerQuarterNote(MD_MIDIFile* mf) { return(mf->_ticksPerQuarterNote); }
+static inline uint16_t mf_getTimeSignature(MD_MIDIFile* mf) { return((mf->_timeSignature[0]<<8) + mf->_timeSignature[1]); }
 
-uint16 mf_tickClock(MD_MIDIFile* mf) {
+uint16_t mf_tickClock(MD_MIDIFile* mf) {
     // check if enough time has passed for a MIDI tick and work out how many!
-    uint16  ticks = 0;
-    uint32 elapsedTime = mf->_lastTickError + micros() - mf->_lastTickCheckTime;
+    uint16_t  ticks = 0;
+    uint32_t elapsedTime = mf->_lastTickError + micros() - mf->_lastTickCheckTime;
     if (elapsedTime >= mf->_tickTime) {
         ticks = elapsedTime/mf->_tickTime;
         mf->_lastTickError = elapsedTime - (mf->_tickTime * ticks);
@@ -168,26 +168,26 @@ static void mf_calcTickTime(MD_MIDIFile* mf) {
     }
 }
 
-static void mf_setMicrosecondPerQuarterNote(MD_MIDIFile* mf, uint32 m) {
+static void mf_setMicrosecondPerQuarterNote(MD_MIDIFile* mf, uint32_t m) {
     // This is the value given in the META message setting tempo
     // work out the tempo from the delta by reversing the calcs in
     // calctickTime - m is already per quarter note
     mf->_tempo = (60 * 1000000L) / m;
     mf_calcTickTime(mf);
 }
-static void mf_setTempo(MD_MIDIFile* mf, uint16 t) {
+static void mf_setTempo(MD_MIDIFile* mf, uint16_t t) {
     if ((mf->_tempoDelta + t) > 0) mf->_tempo = t;
     mf_calcTickTime(mf);
 }
-static void mf_setTempoAdjust(MD_MIDIFile* mf, int16 t) {
+static void mf_setTempoAdjust(MD_MIDIFile* mf, int16_t t) {
     if ((t + mf->_tempo) > 0) mf->_tempoDelta = t;
     mf_calcTickTime(mf);
 }
-static void mf_setTicksPerQuarterNote(MD_MIDIFile* mf, uint16 ticks) {
+static void mf_setTicksPerQuarterNote(MD_MIDIFile* mf, uint16_t ticks) {
     mf->_ticksPerQuarterNote = ticks;
     mf_calcTickTime(mf);
 }
-static void mf_setTimeSignature(MD_MIDIFile* mf, uint8 n, uint8 d) {
+static void mf_setTimeSignature(MD_MIDIFile* mf, uint8_t n, uint8_t d) {
     mf->_timeSignature[0] = n;
     mf->_timeSignature[1] = d;
     mf_calcTickTime(mf);
@@ -195,7 +195,7 @@ static void mf_setTimeSignature(MD_MIDIFile* mf, uint8 n, uint8 d) {
 
 static void mf_synchTracks(MD_MIDIFile* mf)
 {
-    for (uint16 i = 0; i < mf->_trackCount; i++)
+    for (uint16_t i = 0; i < mf->_trackCount; i++)
         mf->_track[i]._elapsedTicks = 0;
     mf->_lastTickCheckTime = micros();
     mf->_lastTickError = 0;
@@ -224,8 +224,8 @@ static void mt_reset(MD_MFTrack* mt)
 
 static MD_sysex_event mt_temp_sev;
 void mt_parseEvent(MD_MIDIFile* mf, MD_MFTrack* mt) {
-    uint32 mLen;
-    uint8 eType = fd_readByte(&mf->_fd);
+    uint32_t mLen;
+    uint8_t eType = fd_readByte(&mf->_fd);
     switch (eType)
     {
         // ---------------------------- MIDI
@@ -245,7 +245,7 @@ void mt_parseEvent(MD_MIDIFile* mf, MD_MFTrack* mt) {
             #if DUMP_DATA
                 DUMP("[MID2] Ch: %d Data: %02x %02x %02x", mt->_mev.channel, mt->_mev.data[0], mt->_mev.data[1], mt->_mev.data[2]);
             #else
-                if (mf->_midiHandler != null)
+                if (mf->_midiHandler != NULL)
                     (mf->_midiHandler)(&mt->_mev);
             #endif
         }
@@ -262,7 +262,7 @@ void mt_parseEvent(MD_MIDIFile* mf, MD_MFTrack* mt) {
             #if DUMP_DATA
                 DUMP("[MID1] Ch: %d Data: %02x %02x", mt->_mev.channel, mt->_mev.data[0], mt->_mev.data[1]);
             #else
-                if (mf->_midiHandler != null)
+                if (mf->_midiHandler != NULL)
                     (mf->_midiHandler)(&mt->_mev);
             #endif
         }
@@ -280,15 +280,15 @@ void mt_parseEvent(MD_MIDIFile* mf, MD_MFTrack* mt) {
             // Hence start saving the data at byte data[1] with the byte we have just read (eType) 
             // and use the size member to determine how large the message is (ie, same as before).
             mt->_mev.data[1] = eType;
-            for (uint8 i = 2; i < mt->_mev.size; i++)
+            for (uint8_t i = 2; i < mt->_mev.size; i++)
                 mt->_mev.data[i] = fd_readByte(&mf->_fd);  // next byte
 
             #if DUMP_DATA
                 DUMP("[MID+] Ch: %d Data: ", mt->_mev.channel);
-                for (uint8 i = 0; i<mt->_mev.size; i++)
+                for (uint8_t i = 0; i<mt->_mev.size; i++)
                     DUMP(" %02x", mt->_mev.data[i]);
             #else
-                if (mf->_midiHandler != null) {
+                if (mf->_midiHandler != NULL) {
                     (mf->_midiHandler)(&mt->_mev);
                 }
             #endif
@@ -300,7 +300,7 @@ void mt_parseEvent(MD_MIDIFile* mf, MD_MFTrack* mt) {
         case 0xf7:  // sysex_event = 0xF7 + <len:1> + <data_bytes> + 0xF7 
         {
             // collect all the bytes until the 0xf7 - boundaries are included in the message
-            uint16 index = 0;
+            uint16_t index = 0;
             mf->_sev.track = mt->_trackId;
             mf->_sev.size = fd_readVarLen(&mf->_fd);
             if (eType==0xF0) {
@@ -310,7 +310,7 @@ void mt_parseEvent(MD_MIDIFile* mf, MD_MFTrack* mt) {
 
             // The length parameter includes the 0xF7 but not the start boundary.
             // However, it may be bigger than our buffer will allow us to store.
-            if ((mf->_sysexHandler == null) || (mf->_sev.size > ARRAY_SIZE(mf->_sev.data))) {
+            if ((mf->_sysexHandler == NULL) || (mf->_sev.size > ARRAY_SIZE(mf->_sev.data))) {
                 fd_seekCur(&mf->_fd, mf->_sev.size - index);
             } else {
                 fd_read(&mf->_fd, &mf->_sev.data[index], mf->_sev.size - index);
@@ -324,7 +324,7 @@ void mt_parseEvent(MD_MIDIFile* mf, MD_MFTrack* mt) {
         {
             eType = fd_readByte(&mf->_fd);
             mLen =  fd_readVarLen(&mf->_fd);
-            uint32 pos = fd_pos(&mf->_fd);
+            uint32_t pos = fd_pos(&mf->_fd);
             DUMP("[META] Type: 0x Len %d", eType, mLen);
 
             mf->_mev.track = mt->_trackId;
@@ -342,7 +342,7 @@ void mt_parseEvent(MD_MIDIFile* mf, MD_MFTrack* mt) {
 
                 case 0x51:  // set Tempo - really the microseconds per tick
                 {
-                    uint32 value = fd_readMultiByte(&mf->_fd, MB_TRYTE);
+                    uint32_t value = fd_readMultiByte(&mf->_fd, MB_TRYTE);
                     mf_setMicrosecondPerQuarterNote(mf, value);
                     mf->_mev.data[0] = (value >> 16) & 0xFF;
                     mf->_mev.data[1] = (value >> 8) & 0xFF;
@@ -353,8 +353,8 @@ void mt_parseEvent(MD_MIDIFile* mf, MD_MFTrack* mt) {
 
                 case 0x58:  // time signature
                 {
-                    uint8 n = fd_readByte(&mf->_fd);
-                    uint8 d = fd_readByte(&mf->_fd);
+                    uint8_t n = fd_readByte(&mf->_fd);
+                    uint8_t d = fd_readByte(&mf->_fd);
                     mf_setTimeSignature(mf, n, 1 << d);  // denominator is 2^n
                     mf->_mev.data[0] = n;
                     mf->_mev.data[1] = d;
@@ -367,8 +367,8 @@ void mt_parseEvent(MD_MIDIFile* mf, MD_MFTrack* mt) {
                 #if DUMP_DATA
                 case 0x59:  // Key Signature
                 {
-                        int8 sf = fd_readByte(&mf->_fd);
-                        uint8 mi = fd_readByte(&mf->_fd);
+                        int8_t sf = fd_readByte(&mf->_fd);
+                        uint8_t mi = fd_readByte(&mf->_fd);
                         mf->_mev.data[0] = sf;
                         mf->_mev.data[1] = mi;
 
@@ -401,7 +401,7 @@ void mt_parseEvent(MD_MIDIFile* mf, MD_MFTrack* mt) {
 
                 case 0x00:  // Sequence Number
                 {
-                    uint16 x = fd_readMultiByte(&mf->_fd, MB_WORD);
+                    uint16_t x = fd_readMultiByte(&mf->_fd, MB_WORD);
                     mev.data[0] = (x >> 8) & 0xFF;
                     mev.data[1] = x & 0xFF;
                     DUMP("SEQUENCE NUMBER %02x %02x", mev.data[0], mev.data[1]);
@@ -479,7 +479,7 @@ void mt_parseEvent(MD_MIDIFile* mf, MD_MFTrack* mt) {
                 default:
                 {
                     if (mf->_metaHandler) {
-                        uint8 minLen = min(ARRAY_SIZE(mf->_mev.data)-1, mLen);
+                        uint8_t minLen = min(ARRAY_SIZE(mf->_mev.data)-1, mLen);
                         fd_read(&mf->_fd, mf->_mev.data, minLen);
                         mf->_mev.data[minLen] = 0; // in case it is a string
                     }
@@ -505,7 +505,7 @@ void mt_parseEvent(MD_MIDIFile* mf, MD_MFTrack* mt) {
     }
 }
 
-static bool mt_getNextEvent(MD_MIDIFile *mf, MD_MFTrack *mt, uint16 tickCount) {
+static bool mt_getNextEvent(MD_MIDIFile *mf, MD_MFTrack *mt, uint16_t tickCount) {
     // track_event = <time:v> + [<midi_event> | <meta_event> | <sysex_event>]
 
     // is there anything to process?
@@ -521,7 +521,7 @@ static bool mt_getNextEvent(MD_MIDIFile *mf, MD_MFTrack *mt, uint16 tickCount) {
 
     // Get the DeltaT from the file in order to see if enough ticks have
     // passed for the event to be active.
-    uint32 deltaT = fd_readVarLen(&mf->_fd);
+    uint32_t deltaT = fd_readVarLen(&mf->_fd);
 
     // If not enough ticks, just return without saving the file pointer and 
     // we will go back to the same spot next time.
@@ -569,7 +569,7 @@ static inline bool mf_getNextEvent(MD_MIDIFile* mf) {
     }
 
     // check if enough time has passed for a MIDI tick
-    uint16 ticks = mf_tickClock(mf);
+    uint16_t ticks = mf_tickClock(mf);
 
 //    dbg("tick = %d", ticks);
 //    return true;
@@ -577,11 +577,11 @@ static inline bool mf_getNextEvent(MD_MIDIFile* mf) {
     if (ticks == 0)
         return false;
 
-    for (uint16 i = 0; i < mf->_trackCount; i++) {
+    for (uint16_t i = 0; i < mf->_trackCount; i++) {
         // Limit n to be a sensible number of events in the loop counter
         // When there are no more events, just break out
         // Other than the first event, the others have an elapsed time of 0 (ie occur simultaneously)
-        for (uint8 n=0; n < 100; n++) {
+        for (uint8_t n=0; n < 100; n++) {
             if (!mt_getNextEvent(mf, &mf->_track[i], n==0 ? ticks : 0))
                 break;
         }
@@ -597,7 +597,7 @@ static bool mf_init(MD_MIDIFile* mf) {
     mf_setTempoAdjust(mf, 0);                          // 0 beats per minute adjustment
     mf_setMicrosecondPerQuarterNote(mf, 500000);      // 500,000 microseconds per quarter note
     mf_setTimeSignature(mf, 4, 4);                     // 4/4 time
-    for (uint16 i=0; i<MIDI_MAX_TRACKS; i++) {
+    for (uint16_t i=0; i<MIDI_MAX_TRACKS; i++) {
         mt_reset(&mf->_track[i]);
     }
 
@@ -613,7 +613,7 @@ static bool mf_init(MD_MIDIFile* mf) {
     }
 
     // read header size
-    uint32 hsize = fd_readMultiByte(&mf->_fd, MB_LONG);
+    uint32_t hsize = fd_readMultiByte(&mf->_fd, MB_LONG);
     if (hsize != 6) {
         err("Invalid header size (%d)", hsize);
         return false;
@@ -659,7 +659,7 @@ static bool mf_init(MD_MIDIFile* mf) {
 
     // load tracks
     bool failed = false;
-    for (uint16 i = 0; i<mf->_trackCount; i++)
+    for (uint16_t i = 0; i<mf->_trackCount; i++)
     {
         MD_MFTrack* mt = &mf->_track[i];
 
@@ -699,7 +699,7 @@ static bool mf_init(MD_MIDIFile* mf) {
 // public
 // ---------------------------------------------------------------------------------------------
 
-void MD_Update(MD_MIDIFile* mf, uint32 microSeconds)
+void MD_Update(MD_MIDIFile* mf, uint32_t microSeconds)
 {
     currentMicros = microSeconds;
     mf_getNextEvent(mf);
@@ -714,16 +714,16 @@ void MD_Silence(MD_MIDIFile* mf) {
         ev.data[0] = 0xb0;        // control change
         ev.data[1] = 0x7b;        // all notes off
         ev.data[2] = 0;
-        for (uint16 i=0; i<16; i++) {
+        for (uint16_t i=0; i<16; i++) {
             ev.channel = i;
             ev.data[0] = 0xb0 | i;        // (control change | channel)
             (mf->_midiHandler)(&ev);
         }
 
 #if 0
-        for (uint16 i=0; i<16; i++) {
+        for (uint16_t i=0; i<16; i++) {
             ev.channel = i;
-            for (uint16 j=0; j<128; j++) {
+            for (uint16_t j=0; j<128; j++) {
                 ev.data[0] = 0x80 | i;        // note-off
                 ev.data[1] = j;                // key
                 ev.data[2] = 0;                // vel
@@ -750,7 +750,7 @@ void MD_Restart(MD_MIDIFile* mf) {
     // track only and in this case always sync from track 0.
     dbg("Midi restart");
     MD_Pause(mf, true);
-    for (uint16 i=0; i<mf->_trackCount; i++) {
+    for (uint16_t i=0; i<mf->_trackCount; i++) {
         mt_restart(&mf->_track[i]);
     }
     mf->_synchDone = false;
@@ -759,7 +759,7 @@ void MD_Restart(MD_MIDIFile* mf) {
 
 bool MD_isEOF(MD_MIDIFile* mf) {
     bool bEof = true;
-    for (uint16 i=0; i<mf->_trackCount && bEof; i++) {
+    for (uint16_t i=0; i<mf->_trackCount && bEof; i++) {
         bEof = (mf->_track[i]._endOfTrack && bEof);
     }
     if (bEof && mf->_looping) {
@@ -771,21 +771,21 @@ bool MD_isEOF(MD_MIDIFile* mf) {
 
 MD_MIDIFile* MD_OpenFile(const char* filename) {
     // load and create midi object
-    int16 fhandle = open(filename, 0);
+    int16_t fhandle = open(filename, 0);
     if (fhandle <= 0) {
         err("Failed to open %s", filename);
-        return null;
+        return NULL;
     }
-    int32 fsize = lseek(fhandle, 0, SEEK_END);
+    int32_t fsize = lseek(fhandle, 0, SEEK_END);
     lseek(fhandle, 0, SEEK_SET);
     MD_MIDIFile* mf = malloc(sizeof(MD_MIDIFile) + fsize);
     if (!mf) {
         err("Failed to allocate midi file");
         close(fhandle);
-        return null;
+        return NULL;
     }
     memset(mf, 0, sizeof(MD_MIDIFile));
-    mf->_fd._data = (uint8*) (sizeof(MD_MIDIFile) + ((uint32)mf));
+    mf->_fd._data = (uint8_t*) (sizeof(MD_MIDIFile) + ((uint32_t)mf));
     mf->_fd._size = fsize;
     mf->_fd._pos = 0;
     read(fhandle, mf->_fd._data, fsize);
@@ -793,16 +793,16 @@ MD_MIDIFile* MD_OpenFile(const char* filename) {
     if (!mf_init(mf)) {
         err("Failed to init midi file");
         free(mf);
-        mf = null;
+        mf = NULL;
     }
     return mf;
 }
 
-MD_MIDIFile* MD_OpenBuffer(uint8* buffer) {
+MD_MIDIFile* MD_OpenBuffer(uint8_t* buffer) {
     MD_MIDIFile* mf = malloc(sizeof(MD_MIDIFile));
     if (!mf) {
         err("Failed to allocate midi file");
-        return null;
+        return NULL;
     }
     memset(mf, 0, sizeof(MD_MIDIFile));
     mf->_fd._data = buffer;
@@ -811,7 +811,7 @@ MD_MIDIFile* MD_OpenBuffer(uint8* buffer) {
     if (!mf_init(mf)) {
         err("Failed to init midi file");
         free(mf);
-        mf = null;
+        mf = NULL;
     }
     return mf;
 }

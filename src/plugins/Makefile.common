@@ -1,75 +1,110 @@
+PLAYERS ?= mxp fmp jam
+
+.PHONY: all clean common $(PLAYERS)
+
+ifeq ($(player),)
+
+all clean:
+	@for p in $(PLAYERS); do $(MAKE) player=$$p $@ || exit 1; done
+	@for v in $(VARIANTS); do $(MAKE) variant=$$v $@ || exit 1; done
+
+$(PLAYERS):
+	$(MAKE) player=$@
+
+else
+
 # ------------------------------------------------------
 CC      		= m68k-atari-mint-gcc
-STRIP	        = m68k-atari-mint-strip -s
+STRIPX          = $(ROOTDIR)ext/stripx/stripx
 FLAGS	        = m68k-atari-mint-flags -S
 LIBCMINI_DIR	= $(ROOTDIR)ext/libcmini
-CPUFLAGS 	    := -m68000
+CPUFLAGS 	    ?= -m68000
+ASOPTS          = -Wa,--register-prefix-optional
 
-ifeq ($(player),jam)
-EXT   = jam
-POPTS = -DPLUGIN_JAM
-OUTDIR = ../../../bin/jamplugins
-BASEOBJS = \
-    $(ROOTDIR)plugins/crt0_jam.o \
-    $(ROOTDIR)plugins/pluginA.o \
-    $(ROOTDIR)plugins/plugin.o \
-    $(ROOTDIR)plugins/plugin_jam.o
-endif
+PLGDIR          = $(ROOTDIR)plugins
+OBJDIR          = obj/$(if $(variant),$(variant)/)$(player)
 
 ifeq ($(player),mxp)
 EXT   = mxp
 POPTS = -DPLUGIN_MXP
-OUTDIR = ../../../bin/mxplugins
-BASEOBJS = \
-    $(ROOTDIR)plugins/crt0_mxp.o \
-    $(ROOTDIR)plugins/pluginA.o \
-    $(ROOTDIR)plugins/plugin.o
+OUTDIR = ../../../bin/mxplay
+BASEOBJS = plugin_mxpA.o pluginA.o plugin.o plugin_mxp.o
 endif
 
-BIN             = $(NAME).$(EXT)
-OUTBIN          = $(OUTDIR)/$(BIN)
+ifeq ($(player),fmp)
+EXT   = plg
+POPTS = -DPLUGIN_FMP
+OUTDIR = ../../../bin/falcamp
+BASEOBJS = plugin_fmpA.o pluginA.o plugin.o plugin_fmp.o
+endif
 
-SFLAGS = $(OPTS) $(POPTS) $(CPUFLAGS)
+ifeq ($(player),jam)
+EXT   = jam
+POPTS = -DPLUGIN_JAM
+OUTDIR = ../../../bin/jam
+BASEOBJS = plugin_jamA.o pluginA.o plugin.o plugin_jam.o
+endif
 
-CFLAGS = $(OPTS) $(POPTS) $(CPUFLAGS) \
+BIN     = $(OBJDIR)/$(NAME).$(EXT)
+OUTBIN  = $(OUTDIR)/$(NAME).$(EXT)
+OUTTXT  = ../../../bin/$(NAME).txt
+
+SFLAGS = $(OPTS) $(POPTS) $(CPUFLAGS) $(ASOPTS) -I. -MMD -MP
+
+CFLAGS = $(OPTS) $(POPTS) $(CPUFLAGS) $(ASOPTS) \
+    -I. \
     -I$(LIBCMINI_DIR)/include \
-    -I$(ROOTDIR)plugins \
+    -I$(PLGDIR) \
     -std=c99 -fomit-frame-pointer -fno-exceptions -ffast-math \
-	-Wall -Wno-multichar -Wno-unused-but-set-variable -Wno-unused-variable
+	-Wall -Wno-multichar -Wno-unused-but-set-variable -Wno-unused-variable \
+	-MMD -MP
 
-LFLAGS = \
+LFLAGS  = \
     -L$(LIBCMINI_DIR)/build \
-    -lgcc -nodefaultlibs -nostdlib -nostartfiles -lcmini \
-	-Wl,-Map,mapfile
+    -nodefaultlibs -nostdlib -nostartfiles -lcmini -lgcc \
+	-Wl,-Map,$(OBJDIR)/mapfile
 
-LINKOBJS        = $(BASEOBJS) $(GCC_OBJS) $(OBJS)
+LOBJS   = $(addprefix $(OBJDIR)/_plg/,$(BASEOBJS)) $(addprefix $(OBJDIR)/,$(OBJS))
+MKFILES = Makefile $(PLGDIR)/Makefile.common
 
 # ------------------------------------------------------
 
-.PHONY: clean all
+all: $(OUTBIN) $(if $(variant),,$(OUTTXT))
 
-all: $(BIN)
+# CRLF for Atari text viewers
+$(OUTTXT): README.md
+	cp $< $@
 
-$(BIN): common Makefile $(LINKOBJS)
-	$(CC) $(CFLAGS) $(LINKOBJS) $(LFLAGS) -o $(BIN)
-	$(STRIP) $(BIN)
+$(OUTBIN): common $(LOBJS)
+	$(CC) $(CFLAGS) $(LOBJS) $(LFLAGS) -o $(BIN)
+	$(STRIPX) $(BIN)
 	$(FLAGS) $(BIN)
+	@mkdir -p $(OUTDIR)
 	cp $(BIN) $(OUTBIN)
 
 clean:
-	rm -f $(BIN)
-	rm -f $(LINKOBJS)
-	rm -f mapfile
-
-
-# ------------------------------------------------------
+	rm -rf $(OBJDIR)
 
 common:
 	cd $(LIBCMINI_DIR) && make
+	cd $(ROOTDIR)ext/stripx && gcc -o stripx stripx.c
 
-%.o : %.S
+$(OBJDIR)/_plg/%.o : $(PLGDIR)/%.S $(MKFILES)
+	@mkdir -p $(@D)
 	$(CC) $(SFLAGS) -c $< -o $@
 
-%.o : %.c
+$(OBJDIR)/_plg/%.o : $(PLGDIR)/%.c $(MKFILES)
+	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
 
+$(OBJDIR)/%.o : %.S $(MKFILES)
+	@mkdir -p $(@D)
+	$(CC) $(SFLAGS) -c $< -o $@
+
+$(OBJDIR)/%.o : %.c $(MKFILES)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+-include $(LOBJS:.o=.d)
+
+endif

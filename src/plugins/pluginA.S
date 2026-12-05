@@ -1,3 +1,59 @@
+//-------------------------------------------------------------------------------------
+// common api and utils for plugins
+//-------------------------------------------------------------------------------------
+//  This library is free software; you can redistribute it and/or
+//  modify it under the terms of the GNU Lesser General Public
+//  License as published by the Free Software Foundation; either
+//  version 2.1 of the License, or (at your option) any later version.
+//
+//  This library is distributed in the hope that it will be useful,
+//  but WITHOUT ANY WARRANTY; without even the implied warranty of
+//  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+//  Lesser General Public License for more details.
+//
+//  You should have received a copy of the GNU Lesser General Public
+//  License along with this library; if not, write to the Free Software
+//  Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+//-------------------------------------------------------------------------------------
+
+    .global plg_super_enter
+    .global plg_super_leave
+    .global plg_ssp
+
+plg_ssp:    dc.l 0
+
+plg_super_enter:
+    move.l  (sp),-(sp)                  // return address, old slot keeps d2
+    move.l  d2,4(sp)
+    move.l  a2,-(sp)
+    pea     1.w
+    move.w  #0x20,-(sp)                 // Super(1): inquire
+    trap    #1
+    addq.l  #6,sp
+    moveq.l #0,d2
+    tst.l   d0
+    bne.s   1f
+    clr.l   -(sp)
+    move.w  #0x20,-(sp)                 // Super(0)
+    trap    #1
+    addq.l  #6,sp
+    move.l  d0,d2
+1:  move.l  d2,plg_ssp
+    move.l  (sp)+,a2
+    rts
+
+// leave switches directly, Super(ssp) from supervisor resets sp to the old usp
+plg_super_leave:
+    clr.l   plg_ssp
+    move.l  (sp)+,a0                    // return address
+    tst.l   d2
+    beq.s   1f
+    move.l  sp,a1
+    move.l  a1,usp
+    move.l  d2,sp
+    andi.w  #0xdfff,sr
+1:  move.l  (sp)+,d2                    // caller's d2
+    jmp     (a0)
 
 
 //-------------------------------------------------------------------------
@@ -5,40 +61,39 @@
 // TimerA
 //
 //-------------------------------------------------------------------------
-    .global _mxTimerATicks
-    .global _mxTimerALock
-    .global _mxTimerAOld
-    .global _mxTimerAVec
-    .global _mxTimerAVecLock
-    .global _mxTimerAFunc
+    .global _hw_timerATicks
+    .global _hw_timerALock
+    .global _hw_timerAOld
+    .global _hw_timerAVec
+    .global _hw_timerAVecLock
+    .global _hw_timerAFunc
 
-_mxTimerATicks:     dc.l 0
-_mxTimerALock:      dc.l 0
-_mxTimerAFunc:      dc.l 0
-_mxTimerAXbra:      dc.l 0x58425241              // XBRA
-                    dc.l 0x4D585041              // MXPA
-_mxTimerAOld:       dc.l 0
-_mxTimerAVec:
-    addq.l  #1,_mxTimerATicks       // increase tick counter
-    bset    #0,_mxTimerALock        // lock interrupt
-    bne.s   .skipTimerA             // skip interrupt if already locked
-    movem.l d0-d1/a0-a1,-(sp)       // save gcc regs
-    move.w  16(sp),d0               // get old sr
-    or.w    #0x2000,d0              // keep supervisor status
-    move.l  _mxTimerAFunc,a0        // get timer functions
-    move.b  #0xdf,0xfa0f.w          // clear in-service
-    move.w  d0,sr                   // enable interrupts as they where
-    jsr     (a0)                    // call timer function
-    movem.l (sp)+,d0-d1/a0-a1       // restore gcc regs
-    bclr    #0,_mxTimerALock        // unlock
+_hw_timerATicks:     dc.l 0
+_hw_timerALock:      dc.l 0
+_hw_timerAFunc:      dc.l 0
+_hw_timerAXbra:      dc.l 0x58425241              // XBRA
+                     dc.l 0x4D585041              // MXPA
+_hw_timerAOld:       dc.l 0
+_hw_timerAVec:
+    addq.l  #1,_hw_timerATicks       // increase tick counter
+    bset    #0,_hw_timerALock        // lock interrupt
+    bne.s   .skipTimerA              // skip interrupt if already locked
+    movem.l d0-d1/a0-a1,-(sp)        // save gcc regs
+    move.w  16(sp),d0                // get old sr
+    or.w    #0x2000,d0               // keep supervisor status
+    move.l  _hw_timerAFunc,a0        // get timer functions
+    move.b  #0xdf,0xfffffa0f.w       // clear in-service
+    move.w  d0,sr                    // enable interrupts as they where
+    jsr     (a0)                     // call timer function
+    movem.l (sp)+,d0-d1/a0-a1        // restore gcc regs
+    bclr    #0,_hw_timerALock        // unlock
     rte
 .skipTimerA:
-    bclr    #0,_mxTimerALock        // unlock interrupt
-    move.b  #0xdf,0xfa0f.w          // clear timer-a in service
+    move.b  #0xdf,0xfffffa0f.w       // clear in-service
     rte
 
-_mxTimerAVecLock:
-    bset    #0,_mxTimerALock
+_hw_timerAVecLock:
+    bset    #0,_hw_timerALock
     bne.b   0f
     moveq.l #0,d0
     rts
@@ -46,7 +101,55 @@ _mxTimerAVecLock:
     rts
 
 
-#if defined(DEBUG) && defined(PLUGIN_JAM)
+//-------------------------------------------------------------------------
+//
+// TimerC
+//
+// The original handler is called first through a fake exception frame.
+// It clears in-service and returns here with the interrupted SR, so
+// timerC keeps running even if func is slow. func is never reentered.
+//
+//-------------------------------------------------------------------------
+    .global _hw_timerCFunc
+    .global _hw_timerCOld
+    .global _hw_timerCVec
+    .global _hw_hz200
+    .global _hw_timerCSR
+
+_hw_hz200:           dc.l 0
+_hw_timerCSR:        dc.w 0
+_hw_timerCLock:      dc.w 0
+_hw_timerCFunc:      dc.l 0
+_hw_timerCXbra:      dc.l 0x58425241              // XBRA
+                     dc.l 0x4D585043              // MXPC
+_hw_timerCOld:       dc.l 0
+_hw_timerCVec:
+    movem.l d0-d1/a0-a1,-(sp)
+    move.w  16(sp),d0               // interrupted sr
+    and.w   #0x0700,d0
+    or.w    #0x2000,d0
+    tst.w   0x59e.w                 // _longframe
+    beq.s   1f
+    move.w  #0x0114,-(sp)           // format 0, vector offset
+1:  pea     2f(pc)
+    move.w  d0,-(sp)
+    move.l  _hw_timerCOld,a0
+    jmp     (a0)
+2:  move.l  0x4ba.w,_hw_hz200         // _hz_200, readable from user mode
+    bset    #0,_hw_timerCLock
+    bne.s   3f
+    move.w  16(sp),_hw_timerCSR
+    move.l  _hw_timerCFunc,d0
+    beq.s   4f
+    move.l  d0,a0
+    jsr     (a0)
+4:
+    bclr    #0,_hw_timerCLock
+3:  movem.l (sp)+,d0-d1/a0-a1
+    rte
+
+
+#if defined(DEBUG)
 
 /* -------------------------------------------------------------------------
   libgcc1 routines for 68000 w/o floating-point hardware.

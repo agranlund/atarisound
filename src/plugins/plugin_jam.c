@@ -1,6 +1,5 @@
 //-------------------------------------------------------------------------------------
 // Jam plugin interface
-// 2024, anders.granlund
 //-------------------------------------------------------------------------------------
 //  This library is free software; you can redistribute it and/or
 //  modify it under the terms of the GNU Lesser General Public
@@ -15,193 +14,282 @@
 //  You should have received a copy of the GNU Lesser General Public
 //  License along with this library; if not, write to the Free Software
 //  Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
-//
 //-------------------------------------------------------------------------------------
 
 #ifdef PLUGIN_JAM
-
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+#include <mint/osbind.h>
 #include "plugin.h"
-#include "string.h"
-#include "stdio.h"
-#include "stdarg.h"
-#include "mint/osbind.h"
+#include "conf.h"
 
-static char buf[128];
-extern uint32 jamLibInited;
-extern uint32 jamHookLog;
-extern uint32 jamHookAlert;
-extern uint32 jamHookNextSong;
+#define JAM_INFO                1
+#define JAM_INIT                2
+#define JAM_ACTIVATE            3
+#define JAM_SONGSELECT          4
+#define JAM_SONGINFO            5
+#define JAM_PLAY                6
+#define JAM_STOP                7
+#define JAM_DEACTIVATE          8
+#define JAM_DEINIT              9
+#define JAM_NEXTSONG_HOOK       10
+#define JAM_TICK                13
 
-static uint8* songData = 0;
-static jamSongInfo* songInfo = 0;
-static bool ignoreLoad = true;
+#define JAM_INTERFACE_VERSION   0x0100
+#define JAM_MACHINES_ALL        0x1f        // ST, STE, TT, MegaSTE, Falcon
+#define JAM_SONG_HEADER_SIZE    1032
 
-extern void jamCallHookNextSong();
-extern void jamCallHookLog(char* msg);
-extern void jamCallHookAlert(char* msg);
+typedef struct {
+    uint16_t    interfaceVersion;
+    uint16_t    pluginVersion;
+    char        date[12];
+    char        ext[8][6];
+    char        name[128];
+    char        coder[128];
+    char        email[128];
+    char        www[128];
+    char        comment[128];
+    uint16_t    isDsp;
+    uint16_t    support;
+    uint32_t    datastart;
+    uint16_t    supportsNextSongHook;
+    uint16_t    supportsName;
+    uint16_t    supportsComposer;
+    uint16_t    supportsSongCount;
+    uint16_t    supportsPreselect;
+    uint16_t    supportsComment;
+    uint16_t    supportsFastram;
+} jam_pluginfo_t;
 
-//-------------------------------------------------------------
-// Initialization
-//-------------------------------------------------------------
-void jamInitLib()
-{
-    songData = 0;
-    songInfo = 0;
-    jamLibInited = 1;
-    ignoreLoad = true;
+typedef struct {
+    char        title[256];
+    char        composer[256];
+    char        ripper[256];
+    char        email[256];
+    char        www[256];
+    char        comments[256];
+    uint16_t    songHz;
+    uint16_t    songCount;
+    uint16_t    songPreselect;
+    uint16_t    isYMsong;
+    uint32_t    dmaHz;
+    char        filename[256];
+    uint16_t    playtime_min[99];
+    uint16_t    playtime_sec[99];
+} jam_songinfo_t;
+
+typedef struct {
+    const char* ext;
+    const char* name;
+} jam_ext_t;
+
+static const jam_ext_t jamExtensions[] = {
+    PLG_EXTENSIONS,
+    { NULL, NULL }
+};
+
+static jam_pluginfo_t jamPluginInfo = {
+    .interfaceVersion       = JAM_INTERFACE_VERSION,
+    .pluginVersion          = PLG_VERSION,
+    .date                   = __DATE__,
+    .name                   = PLG_REPLAY,
+    .coder                  = PLG_AUTHOR,
+    .comment                = "v" PLG_VERSION_STR ", replay by " PLG_REPLAY_AUTHOR,
+    .support                = JAM_MACHINES_ALL,
+    .supportsNextSongHook   = 1,
+    .supportsName           = 1,
+    .supportsComposer       = 1,
+    .supportsSongCount      = 1,
+    .supportsPreselect      = 1,
+    .supportsComment        = 1,
+    .supportsFastram        = 1,
+};
+
+static bool             inited;
+static bool             loaded;
+static bool             playing;
+static bool             done;
+static uint16_t         subsong;
+static uint16_t         playingSong;
+static volatile uint16_t* nextSongHook;
+static jam_songinfo_t*  songInfo;
+
+//-------------------------------------------------------------------------------------
+
+static void jamStop(void) {
+    if (playing) {
+        plg_stop();
+        playing = false;
+    }
+    done = false;
 }
 
-//-------------------------------------------------------------
-// Call-outs
-//-------------------------------------------------------------
-void jamSongFinished()
-{
-    // todo...
-    if (jamHookNextSong) {
-        *((volatile uint16*)jamHookNextSong) = 1;
+static void jamUnload(void) {
+    jamStop();
+    if (loaded) {
+        plg_unload();
+        loaded = false;
     }
 }
 
-void jamLog(jamLogType type, const char* msg, ...)
-{
-#ifdef DEBUG
-    if (!jamLibInited)
+static bool jamPlay(void) {
+    jamStop();
+    if (!loaded || !plg_play(subsong)) {
+        return false;
+    }
+    playing = true;
+    playingSong = subsong;
+    return true;
+}
+
+static int32_t jamFileSize(const char* filename) {
+    int32_t fh = Fopen(filename, 0);
+    if (fh < 0) {
+        return -1;
+    }
+    int32_t size = Fseek(0, (int16_t)fh, 2);
+    Fclose((int16_t)fh);
+    return size;
+}
+
+static void jamLoad(const uint8_t* song) {
+    jamUnload();
+
+    // warning for hacks!
+    // Jam doesnt pass the filesize, but we know the buffer is allocated by Jam using PureC,
+    // so we can grab the buffersize which is: (malloc header) + (filesize) + (1024)
+    uint32_t size = ((const uint32_t*)song)[-1];
+    if ((size <= JAM_SONG_HEADER_SIZE) || (size > 0x10000000UL)) {
         return;
+    }
+    size -= JAM_SONG_HEADER_SIZE;
 
-    if ((type == JAM_LOG_DEBUG) && jamHookLog)
-    {
-        sprintf(buf, "DBG: ");
-        va_list va;
-        va_start(va, msg);
-        vsprintf(&buf[5], msg, va);
-        int len = strlen(buf);
-        buf[len+0] = '\n';
-        buf[len+1] = 0;
-        jamCallHookLog(buf);
-        va_end(va);
+    // PureC rounds the allocation up to even, so odd sized files come out one byte too large.
+    // ICE packed files are depacked by Jam and the size on disk does not apply.
+    if ((size & 1) == 0) {
+        int32_t fsize = jamFileSize(songInfo->filename);
+        if ((fsize >= 0) && ((uint32_t)fsize + 1 == size)) {
+            size = fsize;
+        }
     }
-    else if ((type == JAM_LOG_ALERT) && jamHookLog)
-    {
-        sprintf(buf, "ERR: ");
-        va_list va;
-        va_start(va, msg);
-        vsprintf(&buf[5], msg, va);
-        int len = strlen(buf);
-        buf[len+0] = '\n';
-        buf[len+1] = 0;
-        jamCallHookLog(buf);
-        va_end(va);
-    }
-#endif
+
+    // Jam owns this buffer and frees it itself before the next SONGINFO
+    // plg_stop/plg_unload must not touch song data
+    loaded = plg_probe(song, size) && plg_load((uint8_t*)song, size);
 }
 
-//-------------------------------------------------------------
-//
-// Message handler
-//
-//-------------------------------------------------------------
-uint32 jamMessageHandler(int32 param, int32 msg, void* data2, void* data1)
-{
-    switch (msg)
-    {
-          case JAM_INFO:
-        {
-            dbg("JAM_INFO");
-            return (uint32) jamOnPluginInfo();
-        } break;
+static void jamCopy(char* dst, const char* src, size_t len) {
+    memcpy(dst, src, len);
+    dst[len - 1] = 0;
+}
 
-          case JAM_INIT:
-        {
-            dbg("JAM_INIT");
-            jamInitLib();
-        } break;
+static void jamFillInfo(void) {
+    if (!songInfo || !loaded) {
+        return;
+    }
+    plg_info_t info;
+    memset(&info, 0, sizeof(info));
+    info.songs = 1;
+    plg_info(&info);
+    jamCopy(songInfo->title, info.title, sizeof(info.title));
+    jamCopy(songInfo->composer, info.artist, sizeof(info.artist));
+    jamCopy(songInfo->comments, info.comment, sizeof(info.comment));
+    songInfo->songCount = info.songs;
+    songInfo->songPreselect = 1;
+    uint16_t idx = subsong ? (subsong - 1) : 0;
+    if (info.length && (idx < 99)) {
+        uint32_t secs = info.length / 1000;
+        songInfo->playtime_min[idx] = secs / 60;
+        songInfo->playtime_sec[idx] = secs % 60;
+    }
+}
 
-          case JAM_ACTIVATE:
-        {
-            dbg("JAM_ACTIVATE");
-            jamOnPluginStart();
-        } break;
+static void jamFillPluginInfo(void) {
+    const jam_ext_t* e = jamExtensions;
+    for (int16_t i = 0; i < 8; i++) {
+        char* dst = jamPluginInfo.ext[i];
+        memset(dst, 0, 6);
+        if (i < 6 && e->ext) {
+            dst[0] = '.';
+            strncpy(dst + 1, e->ext, 4);
+            e++;
+        } else {
+            dst[0] = ' ';
+        }
+    }
+}
 
-          case JAM_SONGSELECT:
-        {
-            // data1 is a pointer to file contents
-            dbg("JAM_SONGSELECT: %x", data1);
-#if 0
-            songData = (uint8*) data1;
-            jamOnLoad(songData);
-#endif
 
-        } break;
+static void jamTick(void) {
+    if (playing) {
+        int32_t status = plg_update();
+        if (status == PLG_INFO) {
+            jamFillInfo();
+        } else if (status != PLG_PLAYING) {
+            jamStop();
+            done = true;
+        }
+        if (playing) {
+            plg_work();
+        }
+    }
+    if (done && nextSongHook) {
+        *nextSongHook = 1;
+    }
+}
 
-          case JAM_SONGINFO:
-        {
-            // data1 is pointer to song info struct
-            // data2 is same as JAM_SONGSELECT:data1 (file content)
-            dbg("JAM_SONGINFO: %08x %08x", data1, data2);
-#if 1            
+uint32_t jam_Message(int32_t msg, int32_t param, void* data1, void* data2) {
+    switch (msg) {
+        case JAM_INFO:
+            jamFillPluginInfo();
+            return (uint32_t)&jamPluginInfo;
+
+        case JAM_INIT:
+            if (!inited) {
+                hw_init();
+                inited = plg_init();
+            }
+            break;
+
+        case JAM_SONGSELECT:
+            subsong = (uint16_t)param;
+            if (playing && (subsong != playingSong)) {
+                jamPlay();
+            }
+            break;
+
+        case JAM_SONGINFO:
+            if (!inited) {
+                break;
+            }
+            songInfo = (jam_songinfo_t*)data1;
             if (data2) {
-                songData = (uint8*) data2;
-                jamOnLoad(songData);
+                jamLoad((const uint8_t*)data2);
             }
-            songInfo = (jamSongInfo*) data1;
-            jamOnInfo(songInfo);
-#else            
-            if (data1) {
-                songInfo = (jamSongInfo*) data1;
-                jamOnInfo(songInfo);
-            }
-#endif            
-        } break;
+            jamFillInfo();
+            break;
 
-          case JAM_PLAY:
-        {
-            dbg("JAM_PLAY: %08x %08x", songData, songInfo);
-            if (songData && songInfo) {
-                jamOnPlay();
-            }
-        } break;
+        case JAM_PLAY:
+            jamPlay();
+            break;
 
-          case JAM_STOP:
-        {
-            dbg("JAM_STOP");
-            jamOnStop();
-        } break;
+        case JAM_STOP:
+            jamStop();
+            break;
 
-          case JAM_DEACTIVATE:
-        {
-            dbg("JAM_DEACTIVATE");
-            jamOnPluginStop();
-        } break;
+        case JAM_DEACTIVATE:
+        case JAM_DEINIT:
+            jamUnload();
+            break;
 
-          case JAM_DEINIT:
-        {
-            dbg("JAM_DEINIT");
-            //jamReleaseLib();
-        } break;
+        case JAM_NEXTSONG_HOOK:
+            nextSongHook = (volatile uint16_t*)data1;
+            break;
 
-          case JAM_SONG_NEXT_HOOK:
-        {
-            jamHookNextSong = (uint32)data1;
-        } break;
-
-          case JAM_LOG_HOOK:
-        {
-            jamHookLog = (uint32)data1;
-        } break;
-
-          case JAM_ALERT_HOOK:
-        {
-            jamHookAlert = (uint32)data1;
-        } break;
-
-        case JAM_UPDATE:
-        {
-            jamOnUpdate();
-        } break;
-
-        default:
-        {
-        } break;
+        case JAM_TICK:
+            jamTick();
+            break;
     }
     return 0;
 }

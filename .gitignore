@@ -12,3 +12,7 @@ test/*
 libcmini.a
 stripx
 mapfile
+src/**/*.mxp
+src/**/*.plg
+src/**/*.jam
+src/plugins/*/obj/

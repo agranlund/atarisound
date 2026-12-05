@@ -29,43 +29,43 @@
 
 typedef struct
 {
-    uint8 track;          ///< the track this was on
-    uint8 channel;        ///< the midi channel
-    uint8 size;           ///< the number of data bytes
-    uint8 data[4];        ///< the data. Only 'size' bytes are valid
+    uint8_t track;          ///< the track this was on
+    uint8_t channel;        ///< the midi channel
+    uint8_t size;           ///< the number of data bytes
+    uint8_t data[4];        ///< the data. Only 'size' bytes are valid
 } MD_midi_event;
 
 typedef struct
 {
-    uint8  track;         ///< the track this was on
-    uint16 size;          ///< the number of data bytes
-    uint8  data[256];     ///< the data. Only 'size' bytes are valid
+    uint8_t  track;         ///< the track this was on
+    uint16_t size;          ///< the number of data bytes
+    uint8_t  data[256];     ///< the data. Only 'size' bytes are valid
 } MD_sysex_event;
 
 typedef struct
 {
-    uint8  track;         ///< the track this was on
-    uint16 size;          ///< the number of data bytes
-    uint8  type;          ///< meta event type
-    uint8 data[256];
+    uint8_t  track;         ///< the track this was on
+    uint16_t size;          ///< the number of data bytes
+    uint8_t  type;          ///< meta event type
+    uint8_t data[256];
 } MD_meta_event;
 
 typedef struct
 {
-    uint8         _trackId;           ///< the id for this track
-    uint32        _length;            ///< length of track in bytes
-    uint32        _startOffset;       ///< start of the track in bytes from start of file
-    uint32        _currOffset;        ///< offset from start of the track for the next read of SD data
+    uint8_t         _trackId;           ///< the id for this track
+    uint32_t        _length;            ///< length of track in bytes
+    uint32_t        _startOffset;       ///< start of the track in bytes from start of file
+    uint32_t        _currOffset;        ///< offset from start of the track for the next read of SD data
     bool          _endOfTrack;        ///< true when we have reached end of track or we have encountered an undefined event
-    uint32        _elapsedTicks;      ///< the total number of elapsed ticks since last event
+    uint32_t        _elapsedTicks;      ///< the total number of elapsed ticks since last event
     MD_midi_event _mev;               ///< data for MIDI callback function - persists between calls for run-on messages
 } MD_MFTrack;
 
 typedef struct
 {
-    uint32        _pos;
-    uint32        _size;
-    uint8*        _data;
+    uint32_t        _pos;
+    uint32_t        _size;
+    uint8_t*        _data;
 } MD_MFBuf;
 
 
@@ -76,22 +76,22 @@ typedef struct {
     void        (*_sysexHandler)(MD_sysex_event *pev);       ///< callback into user code to process SYSEX stream
     void        (*_metaHandler)(const MD_meta_event *pev);   ///< callback into user code to process META stream
 
-    uint16      _format;                                    ///< file format - 0: single track, 1: multiple track, 2: multiple song
-    uint16      _trackCount;                                ///< number of tracks in file
+    uint16_t      _format;                                    ///< file format - 0: single track, 1: multiple track, 2: multiple song
+    uint16_t      _trackCount;                                ///< number of tracks in file
 
-    uint16      _ticksPerQuarterNote;                       ///< time base of file
-    uint32      _tickTime;                                  ///< calculated per tick based on other data for MIDI file
-    uint16      _lastTickError;                             ///< error brought forward from last tick check
-    uint32      _lastTickCheckTime;                         ///< the last time (microsec) an tick check was performed
+    uint16_t      _ticksPerQuarterNote;                       ///< time base of file
+    uint32_t      _tickTime;                                  ///< calculated per tick based on other data for MIDI file
+    uint16_t      _lastTickError;                             ///< error brought forward from last tick check
+    uint32_t      _lastTickCheckTime;                         ///< the last time (microsec) an tick check was performed
 
     bool        _synchDone;                                 ///< sync up at the start of all tracks
     bool        _paused;                                    ///< if true we are currently paused
     bool        _looping;                                   ///< if true we are currently looping
 
-    uint16      _tempo;                                     ///< tempo for this file in beats per minute
-    int16       _tempoDelta;                                ///< tempo offset adjustment in beats per minute
+    uint16_t      _tempo;                                     ///< tempo for this file in beats per minute
+    int16_t       _tempoDelta;                                ///< tempo offset adjustment in beats per minute
 
-    uint8       _timeSignature[2];                          ///< time signature [0] = numerator, [1] = denominator
+    uint8_t       _timeSignature[2];                          ///< time signature [0] = numerator, [1] = denominator
 
     MD_sysex_event  _sev;                                   ///< temporary sysex data
     MD_meta_event   _mev;                                   ///< temporary meta data
@@ -101,10 +101,10 @@ typedef struct {
 
 
 extern MD_MIDIFile* MD_OpenFile(const char* filename);
-extern MD_MIDIFile* MD_OpenBuffer(uint8* buffer);
+extern MD_MIDIFile* MD_OpenBuffer(uint8_t* buffer);
 extern void MD_Close(MD_MIDIFile* md);
 
-extern void MD_Update(MD_MIDIFile* mf, uint32 microSeconds);
+extern void MD_Update(MD_MIDIFile* mf, uint32_t microSeconds);
 extern void MD_Pause(MD_MIDIFile* mf, bool bMode);
 extern void MD_Restart(MD_MIDIFile* mf);
 extern bool MD_isEOF(MD_MIDIFile* mf);
