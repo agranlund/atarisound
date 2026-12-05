@@ -10,6 +10,7 @@ BUILD_MDIRS	=	ext/libcmini \
 				plugins/midi \
 				plugins/mod_isa \
 				plugins/mp3_cpu \
+				plugins/mp3_dsp3 \
 				plugins/opl_isa \
 				#
 

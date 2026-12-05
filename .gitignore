@@ -16,3 +16,7 @@ src/**/*.mxp
 src/**/*.plg
 src/**/*.jam
 src/plugins/*/obj/
+src/plugins/*/dsp/*.cld
+src/plugins/*/dsp/*.lst
+src/plugins/*/dsp/*.lod
+src/plugins/*/dsp/*.p56
